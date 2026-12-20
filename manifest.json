@@ -1,0 +1,13 @@
+{
+    "display_name": "归于一",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Claude for 律",
+    "version": "1.0.1",
+    "homePage": "https://github.com/Bvli1-15/UNUM",
+    "auto_update": false,
+    "minimum_client_version": "1.12.0"
+}
