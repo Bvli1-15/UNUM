@@ -611,7 +611,7 @@ function editorHtml(item, draft) {
             if (!all.length) return '<div class="cb-empty">还没有世界书</div>';
             const chosen = new Set(draft.world ?? []);
             const rows = all.map(name => `
-                <label class="cb-check"><input type="checkbox" data-edit="world" value="${escapeHtml(name)}" ${chosen.has(name) ? 'checked' : ''}><span>${escapeHtml(name)}</span></label>`).join('');
+                <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="world" value="${escapeHtml(name)}" ${chosen.has(name) ? 'checked' : ''}><span>${escapeHtml(name)}</span></label>`).join('');
             return `<details class="cb-details"><summary data-summary="world">${escapeHtml(worldSummary(draft.world))}</summary><div class="cb-check-list">${rows}</div></details>`;
         }
         case 'regex': {
@@ -619,7 +619,7 @@ function editorHtml(item, draft) {
             if (!scripts.length) return '<div class="cb-empty">没有全局正则</div>';
             const on = new Set(draft.regex?.enabled ?? []);
             const rows = scripts.map(sc => `
-                <label class="cb-check"><input type="checkbox" data-edit="regex" value="${escapeHtml(sc.id)}" ${on.has(sc.id) ? 'checked' : ''}><span>${escapeHtml(sc.scriptName || '(未命名)')}</span></label>`).join('');
+                <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="regex" value="${escapeHtml(sc.id)}" ${on.has(sc.id) ? 'checked' : ''}><span>${escapeHtml(sc.scriptName || '(未命名)')}</span></label>`).join('');
             return `<details class="cb-details"><summary data-summary="regex">${escapeHtml(regexSummary(draft.regex))}</summary>
                 <div class="cb-check-actions"><span data-regex-all="1">全开</span><span data-regex-all="0">全关</span></div>
                 <div class="cb-check-list">${rows}</div></details>`;
@@ -634,14 +634,14 @@ function togglesHtml(draft) {
     const entries = toggles.entries ?? [];
     if (!entries.length) return '<div class="cb-empty">这个预设没有可开关的条目</div>';
     const rows = entries.map(e => `
-        <label class="cb-check"><input type="checkbox" data-edit="toggle" value="${escapeHtml(e.id)}" ${toggles.map[e.id] ? 'checked' : ''}><span>${escapeHtml(e.name)}</span></label>`).join('');
+        <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="toggle" value="${escapeHtml(e.id)}" ${toggles.map[e.id] ? 'checked' : ''}><span>${escapeHtml(e.name)}</span></label>`).join('');
     return `<details class="cb-details"><summary data-summary="toggle">${escapeHtml(toggleSummary(toggles))}</summary>
         <div class="cb-check-list">${rows}</div></details>`;
 }
 
 function toggleSummary(toggles) {
     const all = Object.values(toggles?.map ?? {});
-    return `条目开关：开 ${all.filter(Boolean).length}/${all.length}（点开按角色性格调）`;
+    return `条目开关：开 ${all.filter(Boolean).length}/${all.length}`;
 }
 
 /** 给面板用：带上条目名字，方便显示 */
@@ -652,13 +652,13 @@ function draftToggles(presetName) {
 }
 
 function worldSummary(value) {
-    return `${describe('world', value ?? [])}（点开选择）`;
+    return describe('world', value ?? []);
 }
 
 function regexSummary(value) {
     const total = globalRegexScripts().length;
     const on = (value?.enabled ?? []).filter(id => globalRegexScripts().some(s => s.id === id)).length;
-    return `开 ${on}/${total}（点开选择）`;
+    return `开 ${on}/${total}`;
 }
 
 function renderPanel(root) {
@@ -678,7 +678,7 @@ function renderPanel(root) {
     const editors = ITEMS.map(item => `
         <div class="cb-item">
             <label class="cb-item-head">
-                <input type="checkbox" data-item="${item}" ${s.lastItems[item] ? 'checked' : ''}>
+                <input type="checkbox" class="cb-switch" data-item="${item}" ${s.lastItems[item] ? 'checked' : ''}>
                 <span class="cb-label">${ITEM_LABEL[item]}</span>
                 ${resolved[item] ? `<span class="cb-tag">${sourceText[resolved[item].source]}</span>` : ''}
             </label>
