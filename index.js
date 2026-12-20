@@ -8,6 +8,7 @@
  */
 
 import { selected_world_info, world_names } from '../../../world-info.js';
+import { promptManager } from '../../../openai.js';
 
 const MODULE = 'unum';
 const LOG = '[归于一]';
@@ -107,7 +108,7 @@ function currentApiId() {
     return api === 'koboldhorde' ? 'kobold' : api;
 }
 
-function readPresets() {
+function readPresetNames() {
     const out = {};
     const api = currentApiId();
     const main = ctx().getPresetManager(api);
@@ -123,6 +124,60 @@ function readPresets() {
         }
     }
     return out;
+}
+
+/* ---------- 预设条目开关（对话补全的提示词管理器） ---------- */
+
+function pmReady() {
+    return currentApiId() === 'openai' && promptManager?.serviceSettings && promptManager.activeCharacter;
+}
+
+/** 当前已加载预设里，所有可以开关的条目：[{ id, name, enabled }] */
+function currentPromptEntries() {
+    if (!pmReady()) return [];
+    const order = promptManager.getPromptOrderForCharacter(promptManager.activeCharacter);
+    return order.map(entry => {
+        const prompt = promptManager.getPromptById(entry.identifier);
+        if (!prompt || !promptManager.isPromptToggleAllowed(prompt)) return null;
+        return { id: entry.identifier, name: prompt.name || entry.identifier, enabled: !!entry.enabled };
+    }).filter(Boolean);
+}
+
+/** 没加载的预设：从预设文件里读它保存的条目开关 */
+function savedPromptEntries(presetName) {
+    if (!pmReady()) return [];
+    try {
+        const preset = ctx().getPresetManager('openai')?.getCompletionPresetByName(presetName);
+        if (!preset || !Array.isArray(preset.prompt_order)) return [];
+        const dummy = String(promptManager.configuration?.promptOrder?.dummyId ?? 100001);
+        const list = preset.prompt_order.find(x => String(x.character_id) === dummy) ?? preset.prompt_order[preset.prompt_order.length - 1];
+        const prompts = new Map((preset.prompts ?? []).map(p => [p.identifier, p]));
+        return (list?.order ?? []).map(entry => {
+            const prompt = prompts.get(entry.identifier) ?? promptManager.getPromptById(entry.identifier);
+            if (!prompt || !promptManager.isPromptToggleAllowed(prompt)) return null;
+            return { id: entry.identifier, name: prompt.name || entry.identifier, enabled: !!entry.enabled };
+        }).filter(Boolean);
+    } catch {
+        return [];
+    }
+}
+
+function readToggles() {
+    if (!pmReady()) return null;
+    const preset = ctx().getPresetManager('openai')?.getSelectedPresetName();
+    const map = Object.fromEntries(currentPromptEntries().map(e => [e.id, e.enabled]));
+    return { preset, map };
+}
+
+/** 兼容旧版绑定：旧版只存了 { openai: '预设名' } */
+function normalizePreset(value) {
+    if (!value || typeof value !== 'object') return { names: {}, toggles: null };
+    if (value.names) return { names: value.names, toggles: value.toggles ?? null };
+    return { names: value, toggles: null };
+}
+
+function readPresets() {
+    return { names: readPresetNames(), toggles: readToggles() };
 }
 
 function globalRegexScripts() {
@@ -166,7 +221,7 @@ function warnMissing(what) {
     toastr.warning(`找不到：${what}（可能被改名或删除了），这一项先跳过。`, '归于一');
 }
 
-async function applyPresets(map) {
+async function applyPresetNames(map) {
     if (!map || typeof map !== 'object') return false;
     const api = currentApiId();
     let changed = false;
@@ -187,6 +242,38 @@ async function applyPresets(map) {
     }
     return changed;
 }
+
+function applyToggles(toggles) {
+    if (!toggles?.map || !pmReady()) return false;
+    // 条目开关只对绑定时的那个预设有意义
+    const current = ctx().getPresetManager('openai')?.getSelectedPresetName();
+    if (toggles.preset && current !== toggles.preset) return false;
+    const order = promptManager.getPromptOrderForCharacter(promptManager.activeCharacter);
+    let changed = false;
+    for (const entry of order) {
+        if (!(entry.identifier in toggles.map)) continue; // 绑定之后新加的条目不动
+        const want = !!toggles.map[entry.identifier];
+        if (!!entry.enabled !== want) {
+            entry.enabled = want;
+            changed = true;
+        }
+    }
+    if (changed) {
+        promptManager.saveServiceSettings();
+        try { promptManager.render(false); } catch { /* ignore */ }
+    }
+    return changed;
+}
+
+async function applyPresets(value) {
+    const { names, toggles } = normalizePreset(value);
+    const nameChanged = await applyPresetNames(names);
+    const toggleChanged = applyToggles(toggles);
+    lastPresetNameChanged = nameChanged;
+    return nameChanged || toggleChanged;
+}
+
+let lastPresetNameChanged = false;
 
 function applyRegex(target) {
     if (!target || !Array.isArray(target.known)) return false;
@@ -316,6 +403,7 @@ function currentDraft() {
 function makeBinding(items, draft) {
     const values = {};
     for (const item of items) values[item] = structuredClone(draft?.[item] ?? readItem(item));
+    if (values.preset?.toggles?.entries) delete values.preset.toggles.entries;
     return {
         items: Object.fromEntries(ITEMS.map(i => [i, items.includes(i)])),
         values,
@@ -386,6 +474,7 @@ async function applyAll() {
 
     const resolved = resolveBindings();
     const presetRegexBefore = await countActivePresetRegex();
+    let presetNameSwitched = false;
 
     await withMutedReloadToast(async () => {
         for (const item of ITEMS) {
@@ -397,11 +486,13 @@ async function applyAll() {
                     s.activeBound[item] = true;
                 }
                 changed[item] = await applyItem(item, target.value);
+                if (item === 'preset') presetNameSwitched ||= lastPresetNameChanged;
             } else if (s.activeBound[item]) {
                 // 离开绑定，恢复原来的设置
                 s.activeBound[item] = false;
                 if (s.freeState[item] !== undefined) {
                     changed[item] = await applyItem(item, s.freeState[item]);
+                    if (item === 'preset') presetNameSwitched ||= lastPresetNameChanged;
                 }
             } else if (enteredNewChat) {
                 // 一直没被绑定：每次进入新聊天时记住你现在的设置
@@ -410,7 +501,7 @@ async function applyAll() {
         }
     });
 
-    if (changed.preset) {
+    if (changed.preset && presetNameSwitched) {
         const presetRegexAfter = await countActivePresetRegex();
         changed.presetRegex = presetRegexBefore > 0 || presetRegexAfter > 0;
     }
@@ -454,10 +545,15 @@ function describe(item, value) {
     if (value === undefined || value === null) return '—';
     switch (item) {
         case 'preset': {
-            const entries = Object.entries(value);
-            if (entries.length === 1) return entries[0][1];
-            const parts = entries.map(([k, n]) => `${KIND_LABEL[k] ?? k}：${n}`);
-            return parts.length ? parts.join('；') : '—';
+            const { names, toggles } = normalizePreset(value);
+            const entries = Object.entries(names);
+            let text = entries.length === 1 ? entries[0][1]
+                : (entries.map(([k, n]) => `${KIND_LABEL[k] ?? k}：${n}`).join('；') || '—');
+            if (toggles?.map) {
+                const all = Object.values(toggles.map);
+                text += `（条目开 ${all.filter(Boolean).length}/${all.length}）`;
+            }
+            return text;
         }
         case 'regex': {
             const byId = new Map(globalRegexScripts().map(s => [s.id, s.scriptName]));
@@ -502,11 +598,13 @@ function editorHtml(item, draft) {
             return `<select class="text_pole cb-select" data-edit="theme">${optionList(themes, draft.theme)}</select>`;
         }
         case 'preset': {
-            return presetKinds().map(kind => {
-                const names = ctx().getPresetManager(kind).getAllPresets();
+            const names = normalizePreset(draft.preset).names;
+            const selects = presetKinds().map(kind => {
+                const list = ctx().getPresetManager(kind).getAllPresets();
                 const label = presetKinds().length > 1 ? `<div class="cb-mini">${KIND_LABEL[kind] ?? kind}</div>` : '';
-                return `${label}<select class="text_pole cb-select" data-edit="preset" data-kind="${escapeHtml(kind)}">${optionList(names, draft.preset?.[kind])}</select>`;
+                return `${label}<select class="text_pole cb-select" data-edit="preset" data-kind="${escapeHtml(kind)}">${optionList(list, names?.[kind])}</select>`;
             }).join('');
+            return selects + (pmReady() ? '<div data-toggles-host></div>' : '');
         }
         case 'world': {
             const all = Array.isArray(world_names) ? world_names : [];
@@ -530,6 +628,29 @@ function editorHtml(item, draft) {
     return '';
 }
 
+function togglesHtml(draft) {
+    const { toggles } = normalizePreset(draft.preset);
+    if (!toggles) return '';
+    const entries = toggles.entries ?? [];
+    if (!entries.length) return '<div class="cb-empty">这个预设没有可开关的条目</div>';
+    const rows = entries.map(e => `
+        <label class="cb-check"><input type="checkbox" data-edit="toggle" value="${escapeHtml(e.id)}" ${toggles.map[e.id] ? 'checked' : ''}><span>${escapeHtml(e.name)}</span></label>`).join('');
+    return `<details class="cb-details"><summary data-summary="toggle">${escapeHtml(toggleSummary(toggles))}</summary>
+        <div class="cb-check-list">${rows}</div></details>`;
+}
+
+function toggleSummary(toggles) {
+    const all = Object.values(toggles?.map ?? {});
+    return `条目开关：开 ${all.filter(Boolean).length}/${all.length}（点开按角色性格调）`;
+}
+
+/** 给面板用：带上条目名字，方便显示 */
+function draftToggles(presetName) {
+    const current = ctx().getPresetManager('openai')?.getSelectedPresetName();
+    const entries = presetName === current ? currentPromptEntries() : savedPromptEntries(presetName);
+    return { preset: presetName, map: Object.fromEntries(entries.map(e => [e.id, e.enabled])), entries };
+}
+
 function worldSummary(value) {
     return `${describe('world', value ?? [])}（点开选择）`;
 }
@@ -548,6 +669,10 @@ function renderPanel(root) {
     const charBinding = getCharBinding();
     const sourceText = { chat: '跟随聊天绑定', char: '跟随角色默认' };
     const draft = currentDraft();
+    if (pmReady()) {
+        const preset = normalizePreset(draft.preset);
+        draft.preset = { names: preset.names, toggles: draftToggles(preset.names.openai) };
+    }
     root._draft = draft;
 
     const editors = ITEMS.map(item => `
@@ -593,6 +718,18 @@ function renderPanel(root) {
             角色专属的局部正则、聊天世界书本来就跟着角色/聊天走，不需要在这里绑。
         </div>`;
 
+    const renderToggles = () => {
+        const host = root.querySelector('[data-toggles-host]');
+        if (!host) return;
+        host.innerHTML = togglesHtml(draft);
+        host.querySelectorAll('input[data-edit="toggle"]').forEach(box => box.addEventListener('change', () => {
+            draft.preset.toggles.map[box.value] = box.checked;
+            const sum = host.querySelector('[data-summary="toggle"]');
+            if (sum) sum.textContent = toggleSummary(draft.preset.toggles);
+            tick('preset');
+        }));
+    };
+
     const picked = () => ITEMS.filter(i => root.querySelector(`input[data-item="${i}"]`)?.checked);
     const tick = (item) => {
         const box = root.querySelector(`input[data-item="${item}"]`);
@@ -627,9 +764,14 @@ function renderPanel(root) {
         tick('theme');
     }));
     root.querySelectorAll('select[data-edit="preset"]').forEach(sel => sel.addEventListener('change', () => {
-        draft.preset = { ...(draft.preset ?? {}), [sel.dataset.kind]: sel.value };
+        const preset = normalizePreset(draft.preset);
+        const names = { ...preset.names, [sel.dataset.kind]: sel.value };
+        const toggles = sel.dataset.kind === 'openai' && pmReady() ? draftToggles(sel.value) : preset.toggles;
+        draft.preset = { names, toggles };
+        renderToggles();
         tick('preset');
     }));
+    renderToggles();
     root.querySelectorAll('input[data-edit="world"]').forEach(box => box.addEventListener('change', () => {
         syncWorld();
         tick('world');

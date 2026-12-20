@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "Claude for 律",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "homePage": "https://github.com/Bvli1-15/UNUM",
     "auto_update": false,
     "minimum_client_version": "1.12.0"
