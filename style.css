@@ -1,0 +1,93 @@
+.unum-panel {
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.unum-panel .cb-title {
+    font-size: 1.1em;
+    font-weight: bold;
+}
+
+.unum-panel .cb-sub,
+.unum-panel .cb-time,
+.unum-panel .cb-note,
+.unum-panel .cb-section-title small {
+    opacity: 0.7;
+    font-size: 0.85em;
+}
+
+.unum-panel .cb-section {
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.unum-panel .cb-section-title {
+    font-weight: bold;
+}
+
+.unum-panel .cb-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.unum-panel .cb-pick {
+    cursor: pointer;
+}
+
+.unum-panel .cb-pick input {
+    align-self: center;
+}
+
+.unum-panel .cb-label {
+    min-width: 5.5em;
+    font-weight: 600;
+}
+
+.unum-panel .cb-value {
+    flex: 1;
+    min-width: 0;
+    word-break: break-all;
+    opacity: 0.9;
+}
+
+.unum-panel .cb-tag {
+    font-size: 0.75em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--SmartThemeQuoteColor);
+    color: var(--SmartThemeQuoteColor);
+}
+
+.unum-panel .cb-empty {
+    opacity: 0.6;
+}
+
+.unum-panel .cb-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.unum-panel .cb-buttons .menu_button {
+    width: auto;
+    padding: 4px 10px;
+    margin: 0;
+}
+
+.unum-panel .cb-danger {
+    color: var(--warning, #e57373);
+}
+
+.unum-settings .menu_button {
+    width: fit-content;
+    margin: 6px 0;
+}
