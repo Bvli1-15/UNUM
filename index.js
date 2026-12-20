@@ -611,7 +611,7 @@ function editorHtml(item, draft) {
             if (!all.length) return '<div class="cb-empty">还没有世界书</div>';
             const chosen = new Set(draft.world ?? []);
             const rows = all.map(name => `
-                <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="world" value="${escapeHtml(name)}" ${chosen.has(name) ? 'checked' : ''}><span>${escapeHtml(name)}</span></label>`).join('');
+                <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="world" value="${escapeHtml(name)}" ${chosen.has(name) ? 'checked' : ''}><span class="fa-solid unum-toggle"></span><span>${escapeHtml(name)}</span></label>`).join('');
             return `<details class="cb-details"><summary data-summary="world">${escapeHtml(worldSummary(draft.world))}</summary><div class="cb-check-list">${rows}</div></details>`;
         }
         case 'regex': {
@@ -619,7 +619,7 @@ function editorHtml(item, draft) {
             if (!scripts.length) return '<div class="cb-empty">没有全局正则</div>';
             const on = new Set(draft.regex?.enabled ?? []);
             const rows = scripts.map(sc => `
-                <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="regex" value="${escapeHtml(sc.id)}" ${on.has(sc.id) ? 'checked' : ''}><span>${escapeHtml(sc.scriptName || '(未命名)')}</span></label>`).join('');
+                <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="regex" value="${escapeHtml(sc.id)}" ${on.has(sc.id) ? 'checked' : ''}><span class="fa-solid unum-toggle"></span><span>${escapeHtml(sc.scriptName || '(未命名)')}</span></label>`).join('');
             return `<details class="cb-details"><summary data-summary="regex">${escapeHtml(regexSummary(draft.regex))}</summary>
                 <div class="cb-check-actions"><span data-regex-all="1">全开</span><span data-regex-all="0">全关</span></div>
                 <div class="cb-check-list">${rows}</div></details>`;
@@ -634,7 +634,7 @@ function togglesHtml(draft) {
     const entries = toggles.entries ?? [];
     if (!entries.length) return '<div class="cb-empty">这个预设没有可开关的条目</div>';
     const rows = entries.map(e => `
-        <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="toggle" value="${escapeHtml(e.id)}" ${toggles.map[e.id] ? 'checked' : ''}><span>${escapeHtml(e.name)}</span></label>`).join('');
+        <label class="cb-check"><input type="checkbox" class="cb-switch" data-edit="toggle" value="${escapeHtml(e.id)}" ${toggles.map[e.id] ? 'checked' : ''}><span class="fa-solid unum-toggle"></span><span>${escapeHtml(e.name)}</span></label>`).join('');
     return `<details class="cb-details"><summary data-summary="toggle">${escapeHtml(toggleSummary(toggles))}</summary>
         <div class="cb-check-list">${rows}</div></details>`;
 }
@@ -678,7 +678,7 @@ function renderPanel(root) {
     const editors = ITEMS.map(item => `
         <div class="cb-item">
             <label class="cb-item-head">
-                <input type="checkbox" class="cb-switch" data-item="${item}" ${s.lastItems[item] ? 'checked' : ''}>
+                <input type="checkbox" class="cb-switch" data-item="${item}" ${s.lastItems[item] ? 'checked' : ''}><span class="fa-solid unum-toggle"></span>
                 <span class="cb-label">${ITEM_LABEL[item]}</span>
                 ${resolved[item] ? `<span class="cb-tag">${sourceText[resolved[item].source]}</span>` : ''}
             </label>
@@ -809,10 +809,21 @@ function refreshPanels() {
     }
 }
 
+/** 读取预设面板里原生开关的颜色，让面板里的开关和它一模一样（跟随主题） */
+function syncNativeToggleLook(root) {
+    const list = document.getElementById('completion_prompt_manager_list');
+    if (!list) return;
+    const on = list.querySelector('.completion_prompt_manager_prompt:not(.completion_prompt_manager_prompt_disabled) .prompt-manager-toggle-action');
+    const off = list.querySelector('.completion_prompt_manager_prompt_disabled .prompt-manager-toggle-action');
+    if (on) root.style.setProperty('--unum-on-color', getComputedStyle(on).color);
+    if (off) root.style.setProperty('--unum-off-color', getComputedStyle(off).color);
+}
+
 async function openPopup() {
     const c = ctx();
     const root = document.createElement('div');
     root.classList.add('unum-panel');
+    syncNativeToggleLook(root);
     renderPanel(root);
     openPanels.add(root);
     const popup = new c.Popup(root, c.POPUP_TYPE.TEXT, '', { okButton: '关闭', wide: false, allowVerticalScrolling: true });
