@@ -309,9 +309,13 @@ function resolveBindings() {
     return result;
 }
 
-function makeBinding(items) {
+function currentDraft() {
+    return Object.fromEntries(ITEMS.map(i => [i, readItem(i)]));
+}
+
+function makeBinding(items, draft) {
     const values = {};
-    for (const item of items) values[item] = readItem(item);
+    for (const item of items) values[item] = structuredClone(draft?.[item] ?? readItem(item));
     return {
         items: Object.fromEntries(ITEMS.map(i => [i, items.includes(i)])),
         values,
@@ -319,32 +323,34 @@ function makeBinding(items) {
     };
 }
 
-async function bindChat(items) {
-    if (!chatId()) return toastr.warning('先打开一个聊天。', '归于一');
-    if (!items.length) return toastr.warning('至少勾选一项。', '归于一');
+function markBound(items) {
     const s = settings();
     for (const item of items) {
         if (!s.activeBound[item] && s.freeState[item] === undefined) s.freeState[item] = readItem(item);
         s.activeBound[item] = true;
     }
-    ctx().chatMetadata[MODULE] = makeBinding(items);
+}
+
+async function bindChat(items, draft = null) {
+    if (!chatId()) return toastr.warning('先打开一个聊天。', '归于一');
+    if (!items.length) return toastr.warning('至少勾选一项。', '归于一');
+    markBound(items);
+    ctx().chatMetadata[MODULE] = makeBinding(items, draft);
     await ctx().saveMetadata();
     save();
     toastr.success(`已绑定到这个聊天：${items.map(i => ITEM_LABEL[i]).join('、')}`, '归于一');
+    await runApply({ reason: 'bind' });
 }
 
-async function bindChar(items) {
+async function bindChar(items, draft = null) {
     const key = charKey();
     if (!key) return toastr.warning('先打开一个角色或群聊。', '归于一');
     if (!items.length) return toastr.warning('至少勾选一项。', '归于一');
-    const s = settings();
-    for (const item of items) {
-        if (!s.activeBound[item] && s.freeState[item] === undefined) s.freeState[item] = readItem(item);
-        s.activeBound[item] = true;
-    }
-    s.characters[key] = makeBinding(items);
+    markBound(items);
+    settings().characters[key] = makeBinding(items, draft);
     save();
     toastr.success(`已设为「${charName()}」的默认：${items.map(i => ITEM_LABEL[i]).join('、')}`, '归于一');
+    await runApply({ reason: 'bind' });
 }
 
 async function unbindChat() {
@@ -477,6 +483,63 @@ function bindingBlock(binding, emptyText) {
     return rows + (time ? `<div class="cb-time">绑定于 ${escapeHtml(time)}</div>` : '');
 }
 
+function presetKinds() {
+    const api = currentApiId();
+    const kinds = [api, ...(api !== 'openai' ? TEXT_PRESET_KINDS : [])];
+    return kinds.filter(k => ctx().getPresetManager(k));
+}
+
+function optionList(values, selected) {
+    const list = [...values];
+    if (selected && !list.includes(selected)) list.unshift(selected);
+    return list.map(v => `<option value="${escapeHtml(v)}"${v === selected ? ' selected' : ''}>${escapeHtml(v)}</option>`).join('');
+}
+
+function editorHtml(item, draft) {
+    switch (item) {
+        case 'theme': {
+            const themes = $('#themes option').toArray().map(o => o.value).filter(Boolean);
+            return `<select class="text_pole cb-select" data-edit="theme">${optionList(themes, draft.theme)}</select>`;
+        }
+        case 'preset': {
+            return presetKinds().map(kind => {
+                const names = ctx().getPresetManager(kind).getAllPresets();
+                const label = presetKinds().length > 1 ? `<div class="cb-mini">${KIND_LABEL[kind] ?? kind}</div>` : '';
+                return `${label}<select class="text_pole cb-select" data-edit="preset" data-kind="${escapeHtml(kind)}">${optionList(names, draft.preset?.[kind])}</select>`;
+            }).join('');
+        }
+        case 'world': {
+            const all = Array.isArray(world_names) ? world_names : [];
+            if (!all.length) return '<div class="cb-empty">还没有世界书</div>';
+            const chosen = new Set(draft.world ?? []);
+            const rows = all.map(name => `
+                <label class="cb-check"><input type="checkbox" data-edit="world" value="${escapeHtml(name)}" ${chosen.has(name) ? 'checked' : ''}><span>${escapeHtml(name)}</span></label>`).join('');
+            return `<details class="cb-details"><summary data-summary="world">${escapeHtml(worldSummary(draft.world))}</summary><div class="cb-check-list">${rows}</div></details>`;
+        }
+        case 'regex': {
+            const scripts = globalRegexScripts();
+            if (!scripts.length) return '<div class="cb-empty">没有全局正则</div>';
+            const on = new Set(draft.regex?.enabled ?? []);
+            const rows = scripts.map(sc => `
+                <label class="cb-check"><input type="checkbox" data-edit="regex" value="${escapeHtml(sc.id)}" ${on.has(sc.id) ? 'checked' : ''}><span>${escapeHtml(sc.scriptName || '(未命名)')}</span></label>`).join('');
+            return `<details class="cb-details"><summary data-summary="regex">${escapeHtml(regexSummary(draft.regex))}</summary>
+                <div class="cb-check-actions"><span data-regex-all="1">全开</span><span data-regex-all="0">全关</span></div>
+                <div class="cb-check-list">${rows}</div></details>`;
+        }
+    }
+    return '';
+}
+
+function worldSummary(value) {
+    return `${describe('world', value ?? [])}（点开选择）`;
+}
+
+function regexSummary(value) {
+    const total = globalRegexScripts().length;
+    const on = (value?.enabled ?? []).filter(id => globalRegexScripts().some(s => s.id === id)).length;
+    return `开 ${on}/${total}（点开选择）`;
+}
+
 function renderPanel(root) {
     const s = settings();
     const id = chatId();
@@ -484,30 +547,35 @@ function renderPanel(root) {
     const chatBinding = getChatBinding();
     const charBinding = getCharBinding();
     const sourceText = { chat: '跟随聊天绑定', char: '跟随角色默认' };
+    const draft = currentDraft();
+    root._draft = draft;
 
-    const currentRows = ITEMS.map(item => `
-        <label class="cb-row cb-pick">
-            <input type="checkbox" data-item="${item}" ${s.lastItems[item] ? 'checked' : ''}>
-            <span class="cb-label">${ITEM_LABEL[item]}</span>
-            <span class="cb-value">${escapeHtml(describe(item, readItem(item)))}</span>
-            ${resolved[item] ? `<span class="cb-tag">${sourceText[resolved[item].source]}</span>` : ''}
-        </label>`).join('');
+    const editors = ITEMS.map(item => `
+        <div class="cb-item">
+            <label class="cb-item-head">
+                <input type="checkbox" data-item="${item}" ${s.lastItems[item] ? 'checked' : ''}>
+                <span class="cb-label">${ITEM_LABEL[item]}</span>
+                ${resolved[item] ? `<span class="cb-tag">${sourceText[resolved[item].source]}</span>` : ''}
+            </label>
+            <div class="cb-editor">${editorHtml(item, draft)}</div>
+        </div>`).join('');
 
     root.innerHTML = `
         <div class="cb-head">
             <div class="cb-title"><i class="fa-solid fa-link"></i> 归于一</div>
-            <div class="cb-sub">${id ? `${escapeHtml(charName())} ｜ ${escapeHtml(id)}` : '还没有打开聊天'}</div>
+            <div class="cb-sub">${id ? `${escapeHtml(charName())} ｜ ${escapeHtml(id)}` : '还没有打开聊天：先点开一个角色的聊天再来绑定'}</div>
         </div>
 
         <div class="cb-section">
-            <div class="cb-section-title">现在的配置 <small>勾选要绑定的项目</small></div>
-            ${currentRows}
+            <div class="cb-section-title">选择配置 <small>勾选要绑定的项目，在下面选好要用的</small></div>
+            ${editors}
             <div class="cb-buttons">
-                <div class="menu_button" data-action="bind-chat"><i class="fa-solid fa-comment"></i> 绑定到这个聊天</div>
-                <div class="menu_button" data-action="bind-char"><i class="fa-solid fa-user"></i> 设为这个角色的默认</div>
+                <div class="menu_button${id ? '' : ' disabled'}" data-action="bind-chat"><i class="fa-solid fa-comment"></i> 绑定到这个聊天</div>
+                <div class="menu_button${id ? '' : ' disabled'}" data-action="bind-char"><i class="fa-solid fa-user"></i> 设为这个角色的默认</div>
             </div>
         </div>
 
+        ${id ? `
         <div class="cb-section">
             <div class="cb-section-title">这个聊天的绑定</div>
             ${bindingBlock(chatBinding, '未绑定')}
@@ -515,10 +583,10 @@ function renderPanel(root) {
         </div>
 
         <div class="cb-section">
-            <div class="cb-section-title">「${escapeHtml(charName() || '—')}」的默认绑定 <small>这个角色所有没单独绑定的聊天都用它</small></div>
+            <div class="cb-section-title">「${escapeHtml(charName())}」的默认绑定 <small>这个角色所有没单独绑定的聊天都用它</small></div>
             ${bindingBlock(charBinding, '未设置')}
             ${charBinding ? '<div class="cb-buttons"><div class="menu_button cb-danger" data-action="unbind-char">解除角色默认</div></div>' : ''}
-        </div>
+        </div>` : ''}
 
         <div class="cb-note">
             优先级：聊天绑定 &gt; 角色默认 &gt; 你在没绑定的聊天里的设置（离开绑定聊天时会自动恢复）。<br>
@@ -526,6 +594,27 @@ function renderPanel(root) {
         </div>`;
 
     const picked = () => ITEMS.filter(i => root.querySelector(`input[data-item="${i}"]`)?.checked);
+    const tick = (item) => {
+        const box = root.querySelector(`input[data-item="${item}"]`);
+        if (box && !box.checked) {
+            box.checked = true;
+            s.lastItems[item] = true;
+            save();
+        }
+    };
+    const syncWorld = () => {
+        draft.world = [...root.querySelectorAll('input[data-edit="world"]:checked')].map(x => x.value);
+        const sum = root.querySelector('[data-summary="world"]');
+        if (sum) sum.textContent = worldSummary(draft.world);
+    };
+    const syncRegex = () => {
+        draft.regex = {
+            known: globalRegexScripts().map(sc => sc.id),
+            enabled: [...root.querySelectorAll('input[data-edit="regex"]:checked')].map(x => x.value),
+        };
+        const sum = root.querySelector('[data-summary="regex"]');
+        if (sum) sum.textContent = regexSummary(draft.regex);
+    };
 
     root.querySelectorAll('input[data-item]').forEach(input => {
         input.addEventListener('change', () => {
@@ -533,12 +622,35 @@ function renderPanel(root) {
             save();
         });
     });
+    root.querySelectorAll('select[data-edit="theme"]').forEach(sel => sel.addEventListener('change', () => {
+        draft.theme = sel.value;
+        tick('theme');
+    }));
+    root.querySelectorAll('select[data-edit="preset"]').forEach(sel => sel.addEventListener('change', () => {
+        draft.preset = { ...(draft.preset ?? {}), [sel.dataset.kind]: sel.value };
+        tick('preset');
+    }));
+    root.querySelectorAll('input[data-edit="world"]').forEach(box => box.addEventListener('change', () => {
+        syncWorld();
+        tick('world');
+    }));
+    root.querySelectorAll('input[data-edit="regex"]').forEach(box => box.addEventListener('change', () => {
+        syncRegex();
+        tick('regex');
+    }));
+    root.querySelectorAll('[data-regex-all]').forEach(btn => btn.addEventListener('click', () => {
+        const on = btn.dataset.regexAll === '1';
+        root.querySelectorAll('input[data-edit="regex"]').forEach(box => { box.checked = on; });
+        syncRegex();
+        tick('regex');
+    }));
 
     root.querySelectorAll('[data-action]').forEach(button => {
         button.addEventListener('click', async () => {
+            if (button.classList.contains('disabled')) return;
             switch (button.dataset.action) {
-                case 'bind-chat': await bindChat(picked()); break;
-                case 'bind-char': await bindChar(picked()); break;
+                case 'bind-chat': await bindChat(picked(), draft); break;
+                case 'bind-char': await bindChar(picked(), draft); break;
                 case 'unbind-chat': await unbindChat(); break;
                 case 'unbind-char': await unbindChar(); break;
             }
